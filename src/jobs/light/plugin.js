@@ -8,6 +8,7 @@ const { effectiveDay, effectiveSchedule } = require("./effectiveSchedule");
 const { describeLocalScheduleChange } = require("./localSummary");
 const { buildDayLightNotification, buildOutageReminderNotification } = require("./messageCatalog");
 const { parseLightSchedule } = require("./parser");
+const { capturePoeParseFailure } = require("./poeDiagnostics");
 const { renderScheduleImage, renderVerticalScheduleImage } = require("./scheduleImage");
 const { rememberInitialTodayPost, syncTodayPin } = require("./todayPin");
 
@@ -47,6 +48,13 @@ async function readStubData(config) {
       retriable: false
     });
   }
+}
+
+function reportPinFailure(deps, stateKey, message, error) {
+  deps.reportedPinFailures ||= new Set();
+  if (deps.reportedPinFailures.has(stateKey)) return;
+  deps.reportedPinFailures.add(stateKey);
+  deps.logger.error(message, { jobName: "light", stateKey, error });
 }
 
 function normalizeScheduleForFingerprint(schedule) {
@@ -259,9 +267,15 @@ const lightPlugin = {
 
     const currentMinute = Number.isInteger(config.job.currentMinute)
       ? config.job.currentMinute : getCurrentMinute();
-    const schedule = deps.performance.phaseSync("parse_html", () => parseLightSchedule(response.html, config.poe.queue, config.poe.subQueue, {
-      now: dateFromCurrentMinute(currentMinute)
-    }));
+    let schedule;
+    try {
+      schedule = deps.performance.phaseSync("parse_html", () => parseLightSchedule(response.html, config.poe.queue, config.poe.subQueue, {
+        now: dateFromCurrentMinute(currentMinute)
+      }));
+    } catch (error) {
+      await capturePoeParseFailure(response, config, `${config.poe.queue}.${config.poe.subQueue}`, deps.logger);
+      throw error;
+    }
     const currentState = buildCurrentLightState(schedule, config, deps.previousState, response);
 
     deps.logger.info("Light data fetched successfully", {
@@ -290,7 +304,7 @@ const lightPlugin = {
         notification, message, kind
       });
     } catch (error) {
-      deps.logger.warn("Could not remember today's schedule post for pinning", { reason: error.message });
+      reportPinFailure(deps, stateKey, "Could not remember today's schedule post for pinning", error);
     }
   },
 
@@ -298,7 +312,7 @@ const lightPlugin = {
     try {
       await syncTodayPin({ config, stateKey, currentState, deps });
     } catch (error) {
-      deps.logger.warn("Could not synchronize today's pinned schedule", { reason: error.message });
+      reportPinFailure(deps, stateKey, "Could not synchronize today's pinned schedule", error);
     }
   },
 

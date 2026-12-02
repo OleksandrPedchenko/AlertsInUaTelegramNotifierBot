@@ -14,6 +14,7 @@ const { buildGeminiUrl, changedWindowsForPrompt, extractGeminiText, trimPeriodsF
 const { effectiveDay } = require("./effectiveSchedule");
 const { processGav } = require("./gav");
 const { PoeResponse, parseLightSchedule } = require("./parser");
+const { capturePoeParseFailure } = require("./poeDiagnostics");
 const { loadSubscriptions } = require("./subscriptions");
 const { buildCurrentLightState, dateFromCurrentMinute, dayFingerprint, fetchPoeData, getRelevantChangedDays, getCurrentMinute, lightPlugin, previousScheduleForDay, readStubData } = require("./plugin");
 
@@ -203,6 +204,9 @@ async function runFanout(env = process.env, options = {}) {
   try {
     release = await acquireRunLock(config.job.lockFilePath);
     if (!release) {
+      logger.warn("Another light job instance is already running; skipping this run", {
+        jobName: "light", lockFilePath: config.job.lockFilePath
+      });
       status = "skipped";
       return { skipped: true };
     }
@@ -217,12 +221,17 @@ async function runFanout(env = process.env, options = {}) {
     for (const { queue, subQueue } of subscriptions) {
       const queueKey = `${queue}.${subQueue}`;
       if (!schedules.has(queueKey)) {
-        schedules.set(queueKey, performance.phaseSync("parse_html", () => {
-          parsed ||= new PoeResponse(response.html);
-          return parseLightSchedule(parsed, queue, subQueue, {
-            now: dateFromCurrentMinute(currentMinute)
-          });
-        }));
+        try {
+          schedules.set(queueKey, performance.phaseSync("parse_html", () => {
+            parsed ||= new PoeResponse(response.html);
+            return parseLightSchedule(parsed, queue, subQueue, {
+              now: dateFromCurrentMinute(currentMinute)
+            });
+          }));
+        } catch (error) {
+          await capturePoeParseFailure(response, config, queueKey, logger);
+          throw error;
+        }
       }
     }
     const items = [];
@@ -300,13 +309,20 @@ async function runFanout(env = process.env, options = {}) {
         }
       } catch (error) {
         failures.push(item.stateKey);
-        logger.error("Light subscription failed", { jobName: "light", stateKey: item.stateKey, error });
+        logger.error("Light subscription failed", {
+          jobName: "light", stateKey: item.stateKey, queue: item.queueKey,
+          chatId: item.config.telegram.chatId, error
+        });
       }
     }
     const gavCount = await performance.phase("gav_fanout", () => processGav(subscriptions, config, { ...deps, lastSentAt }));
     notificationCount += gavCount;
     logger.info("Light fan-out completed", { jobName: "light", subscriptions: items.length, notificationCount, failures: failures.length });
-    if (failures.length) throw new Error(`Failed light subscriptions: ${failures.join(", ")}`);
+    if (failures.length) {
+      const error = new Error(`Failed light subscriptions: ${failures.join(", ")}`);
+      error.alreadyLogged = true;
+      throw error;
+    }
     status = "success";
     return { skipped: false, subscriptions: items.length, notificationCount };
   } finally {
