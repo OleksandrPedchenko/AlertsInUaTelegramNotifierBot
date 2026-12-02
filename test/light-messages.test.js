@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const {
+  buildGavNotification,
   buildDayLightNotification,
   buildLightNotification,
   buildOutageReminderNotification
@@ -33,6 +34,16 @@ test("new schedules show colored full periods without source or quote", () => {
   assert.match(tomorrow, /🟢 \+17:00 · 🔴 −1:00 · 🟡 6:00/);
   assert.doesNotMatch(initial, /Зараз:/);
   assert.doesNotMatch(initial, /← зараз/);
+});
+
+test("tomorrow notification uses tomorrow's publication time", () => {
+  const schedule = { ...state, tomorrow: { ...day, updatedAt: "Оновлено о 14:30" } };
+  const todayMessage = buildDayLightNotification(schedule, null, "today");
+  const tomorrowMessage = buildDayLightNotification(schedule, null, "tomorrow");
+
+  assert.match(todayMessage, /🕒 Оновлено о 12:00/);
+  assert.match(tomorrowMessage, /🕒 Оновлено о 14:30/);
+  assert.doesNotMatch(tomorrowMessage, /Оновлено о 12:00/);
 });
 
 test("daily totals follow the visible yellow treatment", () => {
@@ -87,4 +98,19 @@ test("reminders lead with colored action and quote the full schedule", () => {
     assert.doesNotMatch(message, /Джерело|example\.test/);
     assert.doesNotMatch(message, /← зараз/);
   }
+});
+
+test("GAV notices use the light message headline and body layout", () => {
+  const applied = buildGavNotification({ type: "applied", text: "В області застосовано ГАВ!\nО 12:11 введено 5 черг." });
+  const cancelled = buildGavNotification({ type: "cancelled", text: "ГАВ скасовано!\nО 12:41 скасовано 5 черг ГАВ." });
+  assert.equal(applied, "<b>🔴 В області застосовано ГАВ</b>\n\nО 12:11 введено 5 черг.");
+  assert.equal(cancelled, "<b>🟢 ГАВ скасовано</b>\n\nО 12:41 скасовано 5 черг ГАВ.");
+  assert.doesNotMatch(applied + cancelled, /Джерело|https?:\/\//);
+});
+
+test("SGAV notices use the same light message layout", () => {
+  assert.equal(buildGavNotification({ type: "sgav-applied", text: "О 17:02 застосовано СГАВ." }),
+    "<b>🔴 В області застосовано СГАВ</b>\n\nО 17:02 застосовано СГАВ.");
+  assert.equal(buildGavNotification({ type: "sgav-cancelled", text: "СГАВ скасовано!\nО 19:10 скасовано СГАВ." }),
+    "<b>🟢 СГАВ скасовано</b>\n\nО 19:10 скасовано СГАВ.");
 });

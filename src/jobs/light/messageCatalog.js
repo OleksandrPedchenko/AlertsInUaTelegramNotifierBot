@@ -123,7 +123,7 @@ function buildDayLightNotification(currentState, previousDay, day, options = {})
   }
   details.push(...formatPeriods(previousDay ? "" : dayLabel, currentDay.timePeriods));
   lines.push("", ...(previousDay ? expandableQuote(details) : details));
-  lines.push(...formatUpdatedAt(currentState));
+  lines.push(...formatUpdatedAt({ updatedAt: currentDay.updatedAt || currentState.updatedAt }));
   return lines.join("\n");
 }
 
@@ -137,7 +137,19 @@ function buildOutageReminderNotification(currentState, reminder) {
   ].join("\n");
 }
 
+function buildGavNotification(post) {
+  const headline = {
+    applied: "🔴 В області застосовано ГАВ",
+    cancelled: "🟢 ГАВ скасовано",
+    "sgav-applied": "🔴 В області застосовано СГАВ",
+    "sgav-cancelled": "🟢 СГАВ скасовано"
+  }[post.type];
+  const detail = post.text.replace(/^(?:В області застосовано ГАВ|ГАВ скасовано|СГАВ скасовано|СГАВ відмінено)!?\s*/i, "").trim();
+  return [`<b>${headline}</b>`, "", escapeHtml(detail)].join("\n");
+}
+
 module.exports = {
+  buildGavNotification,
   buildOutageReminderNotification,
   buildScheduleDetails,
   buildLightNotification,
