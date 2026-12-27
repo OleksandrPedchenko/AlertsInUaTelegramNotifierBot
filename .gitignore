@@ -7,6 +7,7 @@ logs/
 .alerts-last-state.json
 .light-job.lock
 .light-last-state.json
+.light-poe-parse-failure.html
 .light-poe-test.lock
 .light-poe-test-state.json
 light-subscriptions.json
