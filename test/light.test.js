@@ -408,6 +408,29 @@ test("light parser treats an explicit table-free POE no-schedule response as all
   assert.equal(schedule.updatedAt, "Оновлено 09.10.2026");
 });
 
+test("light parser accepts POE's notice that hourly outages are not forecast", () => {
+  const html = `<div class="gpvinfodetail"> На <b style="color: red;">25 грудня 2026 року</b> застосування графіка погодинного відключення електроенергії у Полтавській області не прогнозується.<div style="text-align: end;font-size: 10px;">Оновлено: 25 грудня 2026 16:00</div></div>`;
+  const schedule = parseLightSchedule(html, 1, 1);
+  assert.equal(schedule.noScheduleToday, true);
+  assert.equal(schedule.today.totalTimeOn, 1440);
+  assert.equal(schedule.today.totalTimeOff, 0);
+  assert.equal(schedule.updatedAt, "Оновлено: 25 грудня 2026 16:00");
+});
+
+test("light parser keeps tomorrow's grid separate from today's no-outage notice", async () => {
+  const notice = `<div class="gpvinfodetail">На <b>27 грудня 2026 року</b> застосування графіка погодинного відключення електроенергії у Полтавській області не прогнозується.<div>Оновлено: 27 грудня 2026 20:41</div></div>`;
+  const grid = await fs.readFile(path.join(__dirname, "fixtures/poe-new-layout.html"), "utf8");
+  const response = new PoeResponse(notice + grid);
+  const schedule = parseLightSchedule(response, 1, 1);
+  assert.equal(schedule.noScheduleToday, true);
+  assert.equal(schedule.updatedAt, "Оновлено: 27 грудня 2026 20:41");
+  assert.equal(schedule.today.totalTimeOn, 1440);
+  assert.equal(schedule.today.totalTimeOff, 0);
+  assert.equal(schedule.tomorrow.updatedAt, "Оновлено: 27 жовтня 2026 09:35");
+  assert.equal(schedule.tomorrow.totalTimeOff, 270);
+  assert.throws(() => parseLightSchedule(response, 6, 2), /missing or invalid/);
+});
+
 test("light parser does not hide a malformed schedule table behind a no-schedule notice", () => {
   const html = `<div class="gpvinfodetail"><p>ГПВ не заплановано</p>
     <table><tbody><tr><td>invalid row</td></tr></tbody></table></div>`;
