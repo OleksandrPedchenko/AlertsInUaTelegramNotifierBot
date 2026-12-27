@@ -47,8 +47,17 @@ class PoeResponse {
 
   parseDom() {
     this.dom = parse(this.$data);
+    const details = descendants(this.dom, node => classes(node).includes("gpvinfodetail"));
+    this.todayDetails = details[0];
     this.tables = descendants(this.dom, node => node.tagName === "tbody")
       .filter(body => !closest(body, node => node.tagName === "table" && classes(node).includes("gpv-vtable")));
+    // A notice occupies the first day even when only the second day has a grid.
+    const tomorrowOnly = details[1] && closest(this.tables[0], node => node === details[1]);
+    this.noScheduleToday = (!this.tables[0] || Boolean(tomorrowOnly)) &&
+      hasExplicitNoScheduleNotice(this.todayDetails || this.dom);
+    if (this.noScheduleToday && tomorrowOnly) {
+      this.tables.unshift(null);
+    }
   }
 
   get todayTable() {
@@ -66,8 +75,7 @@ class PoeResponse {
 
   get updatedAt() {
     if (this.fastScan) return this.fastScan.days[0].updatedAt;
-    const details = descendants(this.dom, node => classes(node).includes("gpvinfodetail"))[0];
-    return this.updatedAtIn(details);
+    return this.updatedAtIn(this.todayDetails);
   }
 
   updatedAtForTable(table) {
@@ -181,12 +189,11 @@ function prettyTime(minutes) {
   return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
-function hasExplicitNoScheduleNotice(response) {
-  if (response.todayTable) return false;
-  const body = descendants(response.dom, node => node.tagName === "body")[0];
-  const text = textContent(body).replace(/\s+/g, " ").toLowerCase();
+function hasExplicitNoScheduleNotice(section) {
+  if (descendants(section, node => node.tagName === "table").length) return false;
+  const text = textContent(section).replace(/\s+/g, " ").toLowerCase();
   return /(?:гпв|графік|відключенн)/u.test(text) &&
-    /(?:не\s+(?:запланован|запроваджен|застосов|передбачен)\w*|відсутн\w*|немає)/u.test(text);
+    /(?:не\s+(?:запланован|запроваджен|застосов|передбачен|прогнозується)\w*|відсутн\w*|немає)/u.test(text);
 }
 
 function allDayLight() {
@@ -231,17 +238,12 @@ function parseLightSchedule(html, queue, subQueue, options = {}) {
   const todayParser = new Parser(response.todayTable, queue, subQueue, options);
   const tomorrowParser = new Parser(response.tomorrowTable, queue, subQueue, options);
 
-  const hasSchedule = todayParser.elements.some((cell) =>
+  const { noScheduleToday } = response;
+  const requiredParser = noScheduleToday ? tomorrowParser : todayParser;
+  const hasSchedule = requiredParser.elements.some((cell) =>
     classes(cell).some((name) => /^(?:light_|gpv-s)[123]$/.test(name))
   );
-  if (!hasSchedule) {
-    if (hasExplicitNoScheduleNotice(response)) {
-      return {
-        queue, subQueue, updatedAt: response.updatedAt, noScheduleToday: true,
-        today: allDayLight(),
-        tomorrow: { timePeriods: [], totalTimeOn: 0, totalTimeOff: 0 }
-      };
-    }
+  if (!hasSchedule && !(noScheduleToday && !response.tomorrowTable)) {
     throw new Error(`POE schedule row ${queue}.${subQueue} is missing or invalid`);
   }
 
@@ -249,7 +251,8 @@ function parseLightSchedule(html, queue, subQueue, options = {}) {
     queue,
     subQueue,
     updatedAt: response.updatedAt,
-    today: {
+    ...(noScheduleToday && { noScheduleToday: true }),
+    today: noScheduleToday ? allDayLight() : {
       timePeriods: todayParser.timePeriods,
       totalTimeOn: todayParser.totalTimeOn,
       totalTimeOff: todayParser.totalTimeOff
